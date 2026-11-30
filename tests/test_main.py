@@ -74,16 +74,48 @@ def test_callback_failure_does_not_expose_oidc_details(client, monkeypatch):
 def test_preferences_private_and_validated(client):
     import app.main as main
     headers = {"Origin": main.origins[0]}
-    assert client.get('/api/preferences').json() == {'defaultOutputFormat': None}
+    assert client.get('/api/preferences').json()['defaultOutputFormat'] is None
     assert client.put('/api/preferences', json={'defaultOutputFormat': 'DOCX'}).status_code == 403
     assert client.put('/api/preferences', headers=headers, json={'defaultOutputFormat': 'DOCX'}).status_code == 200
     main.DEV_USER = 'user-2'
-    assert client.get('/api/preferences').json() == {'defaultOutputFormat': None}
+    assert client.get('/api/preferences').json()['defaultOutputFormat'] is None
     client.put('/api/preferences', headers=headers, json={'defaultOutputFormat': 'PDF'})
     main.DEV_USER = 'user-1'
-    assert client.get('/api/preferences').json() == {'defaultOutputFormat': 'DOCX'}
+    assert client.get('/api/preferences').json()['defaultOutputFormat'] == 'DOCX'
     assert client.put('/api/preferences', headers=headers, json={'defaultOutputFormat': 'x' * 81}).status_code == 400
     assert client.put('/api/preferences', headers=headers, json={'defaultOutputFormat': '', 'owner': 'user-2'}).status_code == 400
     assert client.put('/api/preferences', headers=headers, json={'defaultOutputFormat': ''}).json() == {'defaultOutputFormat': ''}
     main.DEV_USER = ''
     assert client.get('/api/preferences').status_code == 401
+
+
+def test_preferences_partial_updates_and_choices(client):
+    import app.main as main
+    headers = {"Origin": main.origins[0]}
+    main.DEV_USER = 'user-3'
+    empty = client.get('/api/preferences').json()
+    assert empty == {'defaultOutputFormat': None, 'defaultCurriculum': None, 'preferredAi': None, 'language': None, 'theme': None}
+    assert client.put('/api/preferences', headers=headers, json={'language': 'ca-valencia', 'theme': 'dark'}).status_code == 200
+    assert client.put('/api/preferences', headers=headers, json={'preferredAi': 'claude', 'defaultCurriculum': ''}).status_code == 200
+    assert client.get('/api/preferences').json() == {'defaultOutputFormat': None, 'defaultCurriculum': '', 'preferredAi': 'claude', 'language': 'ca-valencia', 'theme': 'dark'}
+    assert client.put('/api/preferences', headers=headers, json={'language': 'fr'}).status_code == 400
+    assert client.put('/api/preferences', headers=headers, json={'theme': 'auto'}).status_code == 400
+    assert client.put('/api/preferences', headers=headers, json={}).status_code == 400
+    assert client.put('/api/preferences', headers=headers, json={'language': 'es', 'unknown': 'x'}).status_code == 400
+    assert client.get('/api/preferences').json()['language'] == 'ca-valencia'
+    main.DEV_USER = 'user-1'
+    assert client.get('/api/preferences').json()['language'] is None
+
+
+def test_legacy_output_format_is_migrated(tmp_path, monkeypatch):
+    import sqlite3
+    import app.main as main
+    db = tmp_path / 'legacy.sqlite3'
+    with sqlite3.connect(db) as conn:
+        conn.execute('CREATE TABLE user_preferences (owner_id TEXT PRIMARY KEY, default_output_format TEXT NOT NULL)')
+        conn.execute("INSERT INTO user_preferences VALUES ('old-user', 'PDF')")
+    monkeypatch.setattr(main, 'db_path', db)
+    main.init_db()
+    main.init_db()
+    with sqlite3.connect(db) as conn:
+        assert conn.execute('SELECT name, value FROM user_settings').fetchall() == [('defaultOutputFormat', 'PDF')]

@@ -81,6 +81,16 @@ def init_db() -> None:
             owner_id TEXT PRIMARY KEY,
             default_output_format TEXT NOT NULL
         )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS user_settings (
+            owner_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            value TEXT NOT NULL,
+            PRIMARY KEY (owner_id, name)
+        )""")
+        # Migración aditiva: el formato guardado por versiones anteriores pasa a
+        # la tabla genérica sin borrar la tabla antigua (permite volver atrás).
+        conn.execute("""INSERT OR IGNORE INTO user_settings(owner_id, name, value)
+            SELECT owner_id, 'defaultOutputFormat', default_output_format FROM user_preferences""")
         conn.commit()
 
 
@@ -207,16 +217,34 @@ def auth_me(request: Request) -> dict[str, Any]:
     return {"authenticated": True, "user": {"sub": value["sub"], "name": value.get("name", ""), "email": value.get("email", "")}, "central": CENTRAL_ENABLED}
 
 
+PREFERENCE_CHOICES: dict[str, set[str] | None] = {
+    "defaultOutputFormat": None,
+    "defaultCurriculum": None,
+    "preferredAi": None,
+    "language": {"es", "ca", "ca-valencia", "en"},
+    "theme": {"system", "light", "dark"},
+}
+
+
+def valid_preference(name: str, value: Any) -> bool:
+    if not isinstance(value, str) or len(value) > 80 or any(ord(char) < 32 for char in value):
+        return False
+    choices = PREFERENCE_CHOICES[name]
+    return choices is None or value in choices
+
+
 @app.get("/api/preferences")
 def get_preferences(request: Request) -> dict[str, str | None]:
     user = current_user(request)
     with connect(str(db_path)) as conn:
-        row = conn.execute("SELECT default_output_format FROM user_preferences WHERE owner_id = ?", (user["sub"],)).fetchone()
-    return {"defaultOutputFormat": row[0] if row else None}
+        rows = conn.execute("SELECT name, value FROM user_settings WHERE owner_id = ?", (user["sub"],)).fetchall()
+    stored = {name: value for name, value in rows if name in PREFERENCE_CHOICES}
+    return {name: stored.get(name) for name in PREFERENCE_CHOICES}
 
 
 @app.put("/api/preferences")
 async def save_preferences(request: Request) -> dict[str, str]:
+    """Guarda solo las preferencias recibidas; las demás no cambian."""
     user = current_user(request)
     if request.headers.get("origin") not in origins:
         raise HTTPException(status_code=403, detail="origin required")
@@ -225,21 +253,30 @@ async def save_preferences(request: Request) -> dict[str, str]:
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
-        if len(body) > 1024:
+        if len(body) > 2048:
             raise HTTPException(status_code=413, detail="request too large")
     try:
         payload = json.loads(body)
     except (ValueError, UnicodeError):
         raise HTTPException(status_code=400, detail="invalid preferences") from None
-    if not isinstance(payload, dict) or set(payload) != {"defaultOutputFormat"}:
+    if not isinstance(payload, dict) or not payload or not set(payload) <= set(PREFERENCE_CHOICES):
         raise HTTPException(status_code=400, detail="invalid preferences")
-    output_format = payload["defaultOutputFormat"]
-    if not isinstance(output_format, str) or len(output_format) > 80 or any(ord(char) < 32 for char in output_format):
-        raise HTTPException(status_code=400, detail="invalid output format")
+    for name, value in payload.items():
+        if not valid_preference(name, value):
+            raise HTTPException(status_code=400, detail=f"invalid {name}")
     with connect(str(db_path)) as conn:
-        conn.execute("INSERT INTO user_preferences(owner_id,default_output_format) VALUES(?,?) ON CONFLICT(owner_id) DO UPDATE SET default_output_format=excluded.default_output_format", (user["sub"], output_format))
+        conn.executemany(
+            "INSERT INTO user_settings(owner_id,name,value) VALUES(?,?,?) ON CONFLICT(owner_id,name) DO UPDATE SET value=excluded.value",
+            [(user["sub"], name, value) for name, value in payload.items()],
+        )
+        if "defaultOutputFormat" in payload:
+            # Se mantiene también la tabla anterior por si hay que volver a la versión previa.
+            conn.execute(
+                "INSERT INTO user_preferences(owner_id,default_output_format) VALUES(?,?) ON CONFLICT(owner_id) DO UPDATE SET default_output_format=excluded.default_output_format",
+                (user["sub"], payload["defaultOutputFormat"]),
+            )
         conn.commit()
-    return {"defaultOutputFormat": output_format}
+    return dict(payload)
 
 
 @app.get("/api/prompts")

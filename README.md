@@ -21,7 +21,7 @@ producción.
 ## Endpoints
 
 - `GET /api/auth/login`, `/callback`, `/logout`, `/me`
-- `GET /api/preferences`, `PUT /api/preferences` (preferencia de formato, privada por usuario)
+- `GET /api/preferences`, `PUT /api/preferences`: preferencias privadas por usuario (`defaultOutputFormat`, `defaultCurriculum`, `preferredAi`, `language`, `theme`). El PUT es parcial: solo cambia las claves enviadas. Tabla `user_settings`; la tabla antigua `user_preferences` se conserva y se migra al arrancar.
 - `GET /api/prompts`
 - `PUT /api/prompts/{id}`
 - `DELETE /api/prompts/{id}`
