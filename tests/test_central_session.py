@@ -82,3 +82,46 @@ def test_central_error_falls_back_to_the_local_session(loaded, monkeypatch):
     assert state["authenticated"] is True
     assert state["user"]["sub"] == "local-user"
     assert state["central"] is True
+
+
+def test_logout_closes_central_session_and_forces_next_login(loaded, monkeypatch):
+    main, client = loaded
+    seen = {}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, headers=None):
+            seen["url"] = url
+            seen["origin"] = headers["Origin"]
+            return httpx.Response(
+                200,
+                headers=[("set-cookie", 'edutictac_id=""; Domain=.edutictac.es; Max-Age=0; Path=/')],
+                json={"ok": True},
+            )
+
+    monkeypatch.setattr(main.httpx, "Client", FakeClient)
+    response = client.get("/api/auth/logout", headers={"cookie": "edutictac_id=abc"}, follow_redirects=False)
+    assert response.status_code in (302, 307)
+    assert seen["url"] == "http://id-api.internal/api/auth/session/logout"
+    assert "/" not in seen["origin"].split("://", 1)[1]
+    cookies = response.headers.get_list("set-cookie")
+    assert any(c.startswith("edutictac_id=") and "Domain=.edutictac.es" in c for c in cookies)
+    assert any(c.startswith(f"{main.FORCE_LOGIN_COOKIE}=1") for c in cookies)
+
+
+def test_login_after_logout_forces_account_choice(loaded, monkeypatch):
+    main, client = loaded
+    monkeypatch.setattr(main.oidc, "enabled", lambda: True)
+    monkeypatch.setattr(main.oidc, "build_login_url", lambda: ("https://id.example/authorize?client_id=x&state=s", "s"))
+    plain = client.get("/api/auth/login", follow_redirects=False)
+    assert "prompt=" not in plain.headers["location"]
+    forced = client.get("/api/auth/login", headers={"cookie": f"{main.FORCE_LOGIN_COOKIE}=1"}, follow_redirects=False)
+    assert "prompt=login+select_account" in forced.headers["location"]

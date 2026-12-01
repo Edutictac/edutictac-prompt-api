@@ -9,7 +9,7 @@ import httpx
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from edutictac_community.db import connect
 from edutictac_community.oidc import OIDCClient
@@ -23,6 +23,7 @@ APP_URL = os.environ.get("PROMPT_APP_URL", "http://localhost:5173").rstrip("/")
 API_URL = os.environ.get("PROMPT_API_URL", "http://localhost:8012").rstrip("/")
 SESSION_COOKIE = "edutictac_prompt_session"
 STATE_COOKIE = "edutictac_prompt_oidc_state"
+FORCE_LOGIN_COOKIE = "edutictac_prompt_force_login"
 COOKIE_SECURE = os.environ.get("PROMPT_COOKIE_SECURE", "1") != "0"
 DEV_USER = os.environ.get("PROMPT_DEV_USER", "").strip()
 CENTRAL_URL = os.environ.get("PROMPT_CENTRAL_SESSION_URL", "").rstrip("/")
@@ -160,11 +161,21 @@ def health() -> dict[str, str]:
 
 
 @app.get("/api/auth/login")
-def auth_login(next_url: str = Query("", alias="next")) -> Response:
+def auth_login(request: Request, next_url: str = Query("", alias="next")) -> Response:
     if not oidc.enabled():
         raise HTTPException(status_code=503, detail="oidc not configured")
     url, state = oidc.build_login_url()
+    force_login = bool(request.cookies.get(FORCE_LOGIN_COOKIE))
+    if force_login:
+        # Tras «Salir»: obliga al proveedor a pedir credenciales o elegir cuenta
+        # en lugar de reutilizar la sesión (y la cuenta de Google) anterior.
+        parts = urlparse(url)
+        query = [(k, v) for k, v in parse_qsl(parts.query) if k != "prompt"]
+        query.append(("prompt", "login select_account"))
+        url = urlunparse(parts._replace(query=urlencode(query)))
     response = RedirectResponse(url)
+    if force_login:
+        response.delete_cookie(FORCE_LOGIN_COOKIE, path="/api/auth")
     response.set_cookie(STATE_COOKIE, state, httponly=True, secure=COOKIE_SECURE, samesite="lax", path="/api/auth", max_age=600)
     response.set_cookie("edutictac_prompt_next", safe_return_url(next_url), httponly=True, secure=COOKIE_SECURE, samesite="lax", path="/", max_age=600)
     return response
@@ -192,9 +203,26 @@ def auth_callback(request: Request, code: str = "", state: str = "") -> Response
 
 
 @app.get("/api/auth/logout")
-def auth_logout() -> Response:
+def auth_logout(request: Request) -> Response:
     response = RedirectResponse(APP_URL)
     session.delete_cookie(response)
+    if CENTRAL_ENABLED and request.headers.get("cookie"):
+        # Cierra también la sesión central de EduTicTac (si no, la cuenta anterior
+        # se reutiliza al volver a entrar) y reenvía al navegador el borrado de sus cookies.
+        try:
+            with httpx.Client(timeout=CENTRAL_TIMEOUT) as client:
+                central = client.post(
+                    f"{CENTRAL_URL}/api/auth/session/logout",
+                    headers={"Cookie": request.headers["cookie"], "Origin": urlparse(APP_URL)._replace(path="").geturl()},
+                )
+            if central.status_code == 200:
+                for value in central.headers.get_list("set-cookie"):
+                    response.headers.append("set-cookie", value)
+            else:
+                logger.warning("central logout status=%s", central.status_code)
+        except httpx.HTTPError as exc:
+            logger.warning("central logout failed (%s)", type(exc).__name__)
+    response.set_cookie(FORCE_LOGIN_COOKIE, "1", httponly=True, secure=COOKIE_SECURE, samesite="lax", path="/api/auth", max_age=3600)
     return response
 
 
