@@ -94,10 +94,10 @@ def test_preferences_partial_updates_and_choices(client):
     headers = {"Origin": main.origins[0]}
     main.DEV_USER = 'user-3'
     empty = client.get('/api/preferences').json()
-    assert empty == {'defaultOutputFormat': None, 'defaultCurriculum': None, 'preferredAi': None, 'language': None, 'theme': None}
+    assert empty == {'defaultOutputFormat': None, 'defaultCurriculum': None, 'preferredAi': None, 'visibleAiButtons': None, 'language': None, 'theme': None}
     assert client.put('/api/preferences', headers=headers, json={'language': 'ca-valencia', 'theme': 'dark'}).status_code == 200
     assert client.put('/api/preferences', headers=headers, json={'preferredAi': 'claude', 'defaultCurriculum': ''}).status_code == 200
-    assert client.get('/api/preferences').json() == {'defaultOutputFormat': None, 'defaultCurriculum': '', 'preferredAi': 'claude', 'language': 'ca-valencia', 'theme': 'dark'}
+    assert client.get('/api/preferences').json() == {'defaultOutputFormat': None, 'defaultCurriculum': '', 'preferredAi': 'claude', 'visibleAiButtons': None, 'language': 'ca-valencia', 'theme': 'dark'}
     assert client.put('/api/preferences', headers=headers, json={'language': 'fr'}).status_code == 400
     assert client.put('/api/preferences', headers=headers, json={'theme': 'auto'}).status_code == 400
     assert client.put('/api/preferences', headers=headers, json={}).status_code == 400
@@ -119,3 +119,16 @@ def test_legacy_output_format_is_migrated(tmp_path, monkeypatch):
     main.init_db()
     with sqlite3.connect(db) as conn:
         assert conn.execute('SELECT name, value FROM user_settings').fetchall() == [('defaultOutputFormat', 'PDF')]
+
+
+def test_visible_ai_buttons_are_private_and_validated(client):
+    import app.main as main
+    headers = {"Origin": main.origins[0]}
+    main.DEV_USER = 'user-1'
+    assert client.put('/api/preferences', headers=headers, json={'visibleAiButtons': '["ChatGPT","Kimi"]'}).status_code == 200
+    assert client.get('/api/preferences').json()['visibleAiButtons'] == '["ChatGPT","Kimi"]'
+    assert client.put('/api/preferences', headers=headers, json={'visibleAiButtons': '["bogus"]'}).status_code == 400
+    assert client.put('/api/preferences', headers=headers, json={'visibleAiButtons': '["Kimi","Kimi"]'}).status_code == 400
+    main.DEV_USER = 'user-2'
+    assert client.get('/api/preferences').json()['visibleAiButtons'] is None
+    main.DEV_USER = 'user-1'

@@ -249,14 +249,24 @@ PREFERENCE_CHOICES: dict[str, set[str] | None] = {
     "defaultOutputFormat": None,
     "defaultCurriculum": None,
     "preferredAi": None,
+    "visibleAiButtons": None,
     "language": {"es", "ca", "ca-valencia", "en"},
     "theme": {"system", "light", "dark"},
 }
 
 
 def valid_preference(name: str, value: Any) -> bool:
-    if not isinstance(value, str) or len(value) > 80 or any(ord(char) < 32 for char in value):
+    if not isinstance(value, str) or len(value) > (512 if name == "visibleAiButtons" else 80) or any(ord(char) < 32 for char in value):
         return False
+    if name == "visibleAiButtons":
+        if value == "":
+            return True
+        try:
+            items = json.loads(value)
+        except (ValueError, TypeError):
+            return False
+        allowed = {"ChatGPT", "Claude", "Copilot", "Gemini", "Perplexity", "Grok", "Le Chat", "Qwen", "Kimi", "DeepSeek", "Copilot personal", "Canva"}
+        return isinstance(items, list) and all(isinstance(item, str) and item in allowed for item in items) and len(items) == len(set(items))
     choices = PREFERENCE_CHOICES[name]
     return choices is None or value in choices
 
