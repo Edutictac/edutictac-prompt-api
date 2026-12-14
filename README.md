@@ -85,3 +85,33 @@ estructura, tamaño, conflictos, inferencia simulada y fallos).
 ## Licencia
 
 Se distribuye bajo la **GNU Affero General Public License v3.0 o posterior** (AGPL-3.0-or-later), igual que el cliente [`edutictac-prompt`](https://git.edutictac.es/Edutictac/edutictac-prompt). El texto completo está en [`LICENSE`](LICENSE). Quien modifique este servicio y lo ofrezca en red debe publicar el código fuente de sus modificaciones. Los prompts que genera el cliente se ceden con CC0 1.0 (ver el `NOTICE` del cliente); los que guardan las personas usuarias son suyos.
+
+## Banc de prompts del centre
+
+El professorat dels centres que participen en la formació d'IA pot compartir
+prompts amb el seu centre. Cada persona s'unix al centre amb el **codi oficial de
+Conselleria** (8 xifres: 03 Alacant, 12 Castelló, 46 València). Només funcionen
+els centres de la llista tancada de `PROMPT_CENTRES_FILE` (JSON amb `code`,
+`name` i `locality`; vegeu `deploy/centres.example.json`). La llista real viu en
+el servidor (`/etc/edutictac-prompt-api/centres.json`), no en el repositori. Si
+el fitxer no existix, el banc queda desactivat i la PWA no mostra la pestanya.
+
+- `GET /api/centre`: `{available, centre}` de la persona.
+- `GET /api/centre/lookup?code=`: nom i localitat d'un centre de la llista (per a confirmar).
+- `PUT /api/centre` `{code}` / `DELETE /api/centre`: unir-se o deixar el centre (un per persona).
+- `GET /api/centre/prompts`: banc del centre (`mine` marca els propis).
+- `PUT /api/centre/prompts/{idOrigen}`: compartir o actualitzar una **còpia** del prompt
+  (títol, text, plantilla, valors, idioma, etiquetes, notes; `anonymous` amaga el nom).
+- `DELETE /api/centre/prompts/{id}`: retirar-ne un de propi.
+
+Els comptes d'alumnat (`student:`) reben 403. Les escriptures exigixen Origin
+autoritzat i JSON; màxim 200 prompts compartits per persona. Taules
+`centre_members` i `centre_prompts`, creades a l'arrancar (migració additiva).
+
+Moderació des del servidor:
+
+```bash
+cd /opt/edutictac-prompt-api
+sudo -u samgua env PROMPT_DB_PATH=/var/lib/edutictac-prompt-api/prompts.sqlite3 .venv/bin/python -m app.centres list 03009993
+sudo -u samgua env PROMPT_DB_PATH=/var/lib/edutictac-prompt-api/prompts.sqlite3 .venv/bin/python -m app.centres delete <id>
+```

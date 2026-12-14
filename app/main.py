@@ -350,3 +350,6 @@ def delete_prompt(prompt_id: str, request: Request) -> Response:
 
 from app.skills import install_skills
 install_skills(app, connect, db_path, current_user, origins, now)
+
+from app.centres import install_centres
+install_centres(app, connect, db_path, current_user, origins, now)
