@@ -9,7 +9,7 @@ import httpx
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse, unquote
 
 from edutictac_community.db import connect
 from edutictac_community.oidc import OIDCClient
@@ -51,6 +51,9 @@ oidc = OIDCClient(
     user_agent="EduTicTac-Prompt-API/0.1",
 )
 
+# Compte que la pàgina creu que té oberta la sessió (codificat amb encodeURIComponent).
+ACCOUNT_HEADER = "X-Prompt-Account"
+
 app = FastAPI(title="EduTicTac Prompt API", version="0.3.0")
 logger = logging.getLogger("edutictac.prompt.auth")
 origins = [x.strip().rstrip("/") for x in os.environ.get("PROMPT_CORS_ORIGINS", APP_URL).split(",") if x.strip()]
@@ -59,7 +62,7 @@ app.add_middleware(
     allow_origins=origins,
     allow_credentials=True,
     allow_methods=["GET", "PUT", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", ACCOUNT_HEADER],
 )
 
 
@@ -133,6 +136,19 @@ def resolve_central_identity(
 
 
 def current_user(request: Request) -> dict[str, str]:
+    """Return the session user, rejecting requests prepared for another account.
+
+    The browser session is shared by all tabs, so it may have changed since the page
+    loaded. Clients that do not send the header keep working as before.
+    """
+    user = session_user(request)
+    expected = request.headers.get(ACCOUNT_HEADER)
+    if expected is not None and unquote(expected) != user["sub"]:
+        raise HTTPException(status_code=412, detail="account changed")
+    return user
+
+
+def session_user(request: Request) -> dict[str, str]:
     if DEV_USER:
         return {"sub": DEV_USER, "name": "Development user", "email": ""}
     if CENTRAL_ENABLED:
