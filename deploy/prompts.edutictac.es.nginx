@@ -12,7 +12,18 @@ server {
     server_name prompts.edutictac.es;
     ssl_certificate /etc/letsencrypt/live/edutictac.es/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/edutictac.es/privkey.pem;
-    location / {
+    root /var/www/edutictac-prompt;
+    index index.html;
+
+    # Amb la mateixa adreça que l'API, la pàgina i el service worker s'han de
+    # revalidar sempre: si no, una versió antiga es quedaria en el navegador.
+    location = /sw.js { add_header Cache-Control "no-cache"; }
+    location = /index.html { add_header Cache-Control "no-cache"; }
+    location /assets/ { add_header Cache-Control "public, max-age=31536000, immutable"; try_files $uri =404; }
+    location ~ /\.(?!well-known) { deny all; }
+    location / { try_files $uri $uri/ =404; }
+
+    location /api/ {
         proxy_pass http://127.0.0.1:8012;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto https;

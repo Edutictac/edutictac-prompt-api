@@ -165,8 +165,10 @@ def session_user(request: Request) -> dict[str, str]:
 
 
 def safe_return_url(value: str) -> str:
+    """Only return to the app or to another address allowed to call this API."""
     parsed = urlparse(value or APP_URL)
-    if parsed.scheme not in {"http", "https"} or parsed.netloc not in {urlparse(APP_URL).netloc}:
+    app = urlparse(APP_URL)
+    if f"{parsed.scheme}://{parsed.netloc}" not in {f"{app.scheme}://{app.netloc}", *origins}:
         return APP_URL
     return value
 
@@ -219,8 +221,8 @@ def auth_callback(request: Request, code: str = "", state: str = "") -> Response
 
 
 @app.get("/api/auth/logout")
-def auth_logout(request: Request) -> Response:
-    response = RedirectResponse(APP_URL)
+def auth_logout(request: Request, next_url: str = Query("", alias="next")) -> Response:
+    response = RedirectResponse(safe_return_url(next_url))
     session.delete_cookie(response)
     if CENTRAL_ENABLED and request.headers.get("cookie"):
         # Cierra también la sesión central de EduTicTac (si no, la cuenta anterior
