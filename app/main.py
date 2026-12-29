@@ -166,7 +166,7 @@ def session_user(request: Request) -> dict[str, str]:
 
 def safe_return_url(value: str) -> str:
     """Only return to the app or to another address allowed to call this API."""
-    parsed = urlparse(value or APP_URL)
+    parsed = urlparse(value)
     app = urlparse(APP_URL)
     if f"{parsed.scheme}://{parsed.netloc}" not in {f"{app.scheme}://{app.netloc}", *origins}:
         return APP_URL
